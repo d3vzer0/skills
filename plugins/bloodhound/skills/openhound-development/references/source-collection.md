@@ -106,11 +106,20 @@ Use `max_table_nesting=0` unless there is a concrete reason to let DLT infer nes
 - Keep API pagination inside resource and transformer functions.
 - Keep node/edge conversion logic out of `source.py`. Conversion belongs in model classes.
 - Do not make resource functions reach into DuckDB lookup data.
-- Avoid collecting fields that are not needed for graph conversion, lookup, metadata, or debugging.
+- Keep resources and transformers thin: yield the raw record plus context fields, for example `{**record, "tenantId": tenant.id}`. Do not add record-shaping helper functions, and do not `model_validate(...)` then `model_dump(...)` a record inside a resource or transformer: DLT already validates every yielded row against `columns=<Model>`. Normalization and filtering belong on the model (see "Raw Field Normalization" in `references/add-asset.md`).
+- Avoid collecting fields that are not needed for graph conversion, lookup, metadata, or debugging. Prefer API-side projection (for example `$select`) where the API supports it.
 - Do not collect or emit secrets, tokens, credentials, private keys, or credential-equivalent material.
 - Name resources after the raw table they produce, using stable plural table names where practical.
 - Resource and transformer registration must be static and explicit. Do not create `@app.resource(...)` or `@app.transformer(...)` registrations dynamically via loops, helper factories, closures, reflection, or config-driven generation. For every table that needs collection, add a separately named resource or transformer function.
 - Authentication or collection-mode branching must not create resources or transformers dynamically. Define resources and transformers explicitly, then choose which explicit resources or resource groups to return from the source function.
+
+## Undeclared Fields Are Stored
+
+Declaring fewer fields on the `columns` model does not reduce what is collected. With OpenHound's default `evolve` columns contract, DLT rebuilds the model and every nested model with `extra="allow"`, so fields the API returns but the model does not declare are still written to the raw table.
+
+- Check the API specification before adding filtering. Secret inputs such as certificate passwords or trust passwords are often write-only and not returned on GET.
+- When a returned field must not be stored, drop it with a `mode="before"` validator on the model that declares that object, including nested models. A validator on the top-level model only sees top-level keys.
+- Verify the result against the rebuilt model, as described in `references/validate-extension.md`.
 
 ## Checklist
 

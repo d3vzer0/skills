@@ -101,6 +101,36 @@ class Asset(BaseAsset):
             )
 ```
 
+## Raw Field Normalization
+
+Keep record shaping on the model, not in resource or transformer functions. When a raw field needs normalizing or filtering before it is stored, use a Pydantic `field_validator` or `model_validator` with `mode="before"` on the model that declares that field or object. DLT rebuilds the `columns` model with `__base__=<Model>`, so these validators also run during collection.
+
+```python
+class Identity(BaseModel):
+    issuer: str | None = None
+    sign_in_type: str | None = Field(alias="signInType", default=None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _keep_declared_fields(cls, data):
+        # Drop credential-equivalent fields the API returns on this object.
+        if isinstance(data, dict):
+            return {k: data[k] for k in ("issuer", "signInType") if k in data}
+        return data
+```
+
+## Derived Graph Values
+
+Compute values that only the graph needs inside `as_node`, or in a plain `@property` on the model when the expression is non-trivial:
+
+```python
+@property
+def identity_names(self) -> str | None:
+    return [identity.name for identity in self.identities]
+```
+
+Do not use Pydantic's `computed_field` for graph-only values. Computed fields are serialized and stored as columns in the raw table. Use `computed_field` only when the value should be part of the collected data.
+
 ## Edge Definition Alignment
 
 Only declare `EdgeDef(...)` entries on the asset class that emits those edges from its `edges` property.
@@ -108,6 +138,24 @@ Only declare `EdgeDef(...)` entries on the asset class that emits those edges fr
 If a node-bearing asset creates only a node, use only `node=NodeDef(...)` and emit no edges. If relationships are represented by a separate edge-only asset, put the `EdgeDef(...)` declarations on that edge-only asset.
 
 If a helper emits a shared edge, such as a root/environment containment edge, declare the matching `EdgeDef(...)` on every asset that yields it.
+
+Declare every `EdgeDef(...)` as a literal entry in the `edges=[...]` list. The documentation generator reads edge definitions statically, so it does not see definitions built with comprehensions, `*(...)` unpacking, loops, or helper functions. When the same edge kind applies to several start or end kinds, write one `EdgeDef(...)` per combination.
+
+```python
+# Do not
+edges=[
+    *(
+        EdgeDef(start=principal, end=nk.DOMAIN, kind=ek.OWNER, description="Principal owns the domain")
+        for principal in (nk.USER, nk.GROUP)
+    ),
+]
+
+# Prefer
+edges=[
+    EdgeDef(start=nk.USER, end=nk.DOMAIN, kind=ek.OWNER, description="Principal owns the domain"),
+    EdgeDef(start=nk.GROUP, end=nk.DOMAIN, kind=ek.OWNER, description="Principal owns the domain"),
+]
+```
 
 ## Edge Emission Style
 
